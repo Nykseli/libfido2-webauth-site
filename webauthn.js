@@ -159,14 +159,18 @@ function login() {
       );
       const combineDataU = new Uint8Array(combineData);
       document.getElementById("register_value").value =
-        arrayToBase64(publicKey.challenge) +
+        // arrayToBase64(publicKey.challenge) +
+        // "\n" +
+        arrayToBase64(loginInfo.response.clientDataJSON) +
         "\n" +
-        // arrayToBase64(CBOR.encode(new Uint8Array(jsonHash))) + '\n' +
         window.location.hostname +
         "\n" +
-        // arrayToBase64(CBOR.encode(new Uint8Array(loginInfo.response.authenticatorData))) + '\n' +
-        arrayToBase64(CBOR.encode(combineDataU)) +
+        arrayToBase64(
+          CBOR.encode(new Uint8Array(loginInfo.response.authenticatorData)),
+        ) +
         "\n" +
+        // arrayToBase64(CBOR.encode(combineDataU)) +
+        // "\n" +
         arrayToBase64(loginInfo.response.signature);
     })
     .catch((err) => {
