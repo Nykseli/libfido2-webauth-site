@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="X-UA-Compatible" content="IE=edge">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>WebAuthn Test</title>
+</head>
+<style>
+  body {
+    font-family: neue-haas-unica, -system-ui, system-ui, sans-serif;
+  }
+  input {
+    display: block;
+    width: 400px;
+    margin-bottom: 10px;
+  }
+</style>
+<body>
+  <h1>WebAuthn - libfido2</h1>
+  <input type="text" id="username" placeholder="username" value="alice@example.com">
+  <input type="text" id="user_id">
+  <input type="text" id="rp_id">
+  <input type="text" id="client_data_hash">
+  <div>
+    <p>First register, then login, then put Verify value to <code>verify_value</code></p>
+    <p>Then put public key to <code>public_key</code> and try:</p>
+    <p><code>fido2-assert -V -d -i verify_value public_key es256</code></p>
+    <br>
+    <h4>Assert param</h4>
+    <textarea cols="80" rows="7" wrap="off" id="assert_param"></textarea>
+    <br>
+    <h4>Verify value</h4>
+    <textarea cols="80" rows="7" wrap="off" id="register_value"></textarea>
+    <br>
+    <h4>Public key</h4>
+    <textarea cols="80" rows="7" wrap="off" id="public_key"></textarea>
+  </div>
+  <button onclick="register()">Register</button>
+  <button onclick="login()">Login</button>
+</body>
+<script src="cbor.js" type="text/javascript"></script>
+<script src="webauthn.js" type="text/javascript"></script>
+<script>
+  const supportedAlgorithms = {
+    "es256": -7,
+    "rs256": -257,
+    "eddsa": -8
+  }
+  let rawId = null;
+  const publicKey = {
+    attestation: "direct",
+    authenticatorSelection: {
+      // authenticatorAttachment: "cross-platform",
+      // residentKey: "required",
+      requireResidentKey: false,
+      userVerification: "discouraged",
+    },
+    challenge: new Uint8Array(32),
+    rp: {
+      name: "Example CORP",
+      id: window.location.hostname,
+    },
+    user: {
+      displayName: "Alice von Wunderland",
+      id: new Uint8Array(16),
+      name: "alice@example.com"
+    },
+    pubKeyCredParams: [
+      {
+          alg: supportedAlgorithms.es256, type: "public-key"
+      },
+      {
+          alg: supportedAlgorithms.eddsa, type: "public-key"
+      },
+      {
+          alg: supportedAlgorithms.rs256, type: "public-key"
+      }
+    ],
+    extensions: {
+      // hmacCreateSecret: true,
+    },
+  };
+  self.crypto.getRandomValues(publicKey.challenge);
+  self.crypto.getRandomValues(publicKey.user.id);
+
+  document.getElementById('rp_id').value = window.location.hostname;
+  document.getElementById('client_data_hash').value = arrayToBase64(publicKey.challenge);
+  document.getElementById('user_id').value = arrayToBase64(publicKey.user.id);
+
+  // Convert ArrayBuffer to base64url encoded string
+  function arrayToBase64(buffer) {
+    let binary = '';
+    let bytes = new Uint8Array(buffer);
+    let len = bytes.byteLength;
+    for (let i = 0; i < len; i++) {
+        binary += String.fromCharCode( bytes[ i ] );
+    }
+    return window.btoa(binary);
+  }
+  // Used when registering a token
+  function getPublicKeyObject(decodedAttestationObject) {
+      const {authData} = decodedAttestationObject;
+
+      // get the length of the credential ID
+      const dataView = new DataView(
+          new ArrayBuffer(2));
+      const idLenBytes = authData.slice(53, 55);
+      idLenBytes.forEach(
+          (value, index) => dataView.setUint8(
+              index, value));
+      const credentialIdLength = dataView.getUint16();
+
+      // get the credential ID
+      const credentialId = authData.slice(
+          55, 55 + credentialIdLength);
+
+      // get the public key object
+      const publicKeyBytes = authData.slice(
+          55 + credentialIdLength);
+
+      // the publicKeyBytes are encoded again as CBOR
+      const publicKeyObject = CBOR.decode(
+          publicKeyBytes.buffer);
+      return publicKeyObject;
+  }
+
+  const supportedAlgorithmsByValue = function(value) {
+      return Object.keys(supportedAlgorithms).filter(key => key !== "byValue").find(key => supportedAlgorithms[key] === value)
+  }
+
+  function inspectAuthData(authData) {
+    console.log(authData);
+    console.log("rpIdHash", new Uint8Array(authData.slice(0, 32)));
+    console.log("flags", new Uint8Array(authData.slice(32, 33)));
+    // asumming the bit 6 is set in flags
+    console.log("AAGUID", new Uint8Array(authData.slice(37, 37 + 16)));
+    console.log("credentialIdLen", new Uint8Array(authData.slice(37 + 16, 37 + 16 + 2)));
+    // console.log("credentialIdLen", new Uint16Array(authData.slice(37 + 16, 37 + 16 + 2)));
+    console.log("credentialId", new Uint8Array(authData.slice(37 + 16 + 2, 37 + 16 + 2 + 16)));
+    console.log("credentialPublicKey", new Uint8Array(authData.slice(37 + 16 + 2 + 16)));
+  }
+
+  function verifiableAssestation(attestationObject) {
+    if (attestationObject.fmt != "packed") {
+      console.err("Only packed assestations are supported");
+      return;
+    }
+    inspectAuthData(attestationObject.authData);
+
+    // document.getElementById('register_value').value =
+    //     arrayToBase64(publicKey.challenge) + '\n' +
+    //     window.location.hostname + '\n' +
+    //     // new Uint8Array(CBOR.encode(new Uint8Array(attestationObject.authData))).toBase64() + '\n' +
+    //     arrayToBase64(CBOR.encode(attestationObject.authData)) + '\n' +
+    //     arrayToBase64(CBOR.encode(attestationObject.authData.slice(37 + 16 + 2, 37 + 16 + 2 + 16))) + '\n' +
+    //     attestationObject.attStmt.sig.toBase64();
+
+  }
+
+  function register() {
+    console.log(publicKey);
+    navigator.credentials.create({ publicKey })
+      .then((newCredentialInfo) => {
+        console.log(newCredentialInfo);
+        rawId = newCredentialInfo.rawId;
+        console.log(rawId, newCredentialInfo.response.id);
+        console.log(newCredentialInfo.response.getAuthenticatorData());
+        const attestationObject = CBOR.decode(newCredentialInfo.response.attestationObject);
+        verifiableAssestation(attestationObject);
+        console.log(attestationObject);
+        console.log(arrayToBase64(newCredentialInfo.response.attestationObject));
+        const clientExtensionsResults =
+          newCredentialInfo.getClientExtensionResults();
+        const fidoKey = newCredentialInfo.response.getPublicKey();
+        console.log("Public key: " + arrayToBase64(fidoKey));
+        document.getElementById('public_key').value =
+          "-----BEGIN PUBLIC KEY-----\n" +
+          arrayToBase64(fidoKey) + '\n' +
+          "-----END PUBLIC KEY-----"
+        let hmacSalt = new Uint8Array(32);
+        self.crypto.getRandomValues(hmacSalt);
+        document.getElementById('assert_param').value =
+          arrayToBase64(publicKey.challenge) + '\n' +
+          window.location.hostname + '\n' +
+          arrayToBase64(newCredentialInfo.rawId);
+        const publicKeyCbor = getPublicKeyObject(attestationObject);
+        const concatenatedPublicKey = new Uint8Array(64);
+        concatenatedPublicKey.set(publicKeyCbor['-2']);
+        concatenatedPublicKey.set(publicKeyCbor['-3'], 32);
+        const id = new Uint8Array(newCredentialInfo.rawId).toBase64();
+        // document.getElementById('register_value').value =
+        //   `alice@example.com:${id},${concatenatedPublicKey.toBase64()},${supportedAlgorithmsByValue(newCredentialInfo.response.getPublicKeyAlgorithm())},`;
+          // arrayToBase64(newCredentialInfo.rawId) + '\n' +
+          // arrayToBase64(hmacSalt);
+      })
+      .catch((err) => {
+        console.error(err);
+      });
+  }
+  const _appendBuffer = function(buffer1, buffer2) {
+    const tmp = new Uint8Array(buffer1.byteLength + buffer2.byteLength);
+    tmp.set(new Uint8Array(buffer1), 0);
+    tmp.set(new Uint8Array(buffer2), buffer1.byteLength);
+    return tmp.buffer;
+  };
+
+  function login() {
+    console.log(arrayToBase64(rawId));
+    const allowCredentials = [
+       {
+            type: "public-key",
+            id: rawId,
+       }
+    ];
+    // if (client !== "*") {
+    //     allowCredentials.push(
+    //     {
+    //                         type: "public-key",
+    //                         id: Uint8Array.fromBase64(client).buffer
+    //                     }
+    //                 );
+    //             }
+    const publicKey2 = {
+             challenge: publicKey.challenge,
+             rpId: publicKey.rp.id,
+             allowCredentials,
+             userVerification: "discouraged"
+         };
+
+
+  navigator.credentials.get({ publicKey: publicKey2 })
+    .then(async (loginInfo) => {
+      console.log(loginInfo);
+      // const jsonUrl = Uint8Array.fromBase64(loginInfo.response.clientDataJSON, {
+      //    alphabet: 'base64url',
+      //    omitPadding: true,
+      // })
+      // console.log(JSON.parse(new TextDecoder().decode(jsonUrl)));
+      console.log(JSON.parse(new TextDecoder().decode(loginInfo.response.clientDataJSON)));
+      console.log(loginInfo.response.authenticatorData);
+      console.log(CBOR.encode(new Uint8Array(loginInfo.response.authenticatorData)));
+      console.log(arrayToBase64(CBOR.encode(new Uint8Array(loginInfo.response.authenticatorData))));
+      const jsonHash = await crypto.subtle.digest("SHA-256", loginInfo.response.clientDataJSON);
+      const combineData = _appendBuffer(loginInfo.response.authenticatorData, jsonHash);
+      const combineDataU = new Uint8Array(combineData);
+      // console.log(await crypto.subtle.digest("SHA-256", combineData));
+      document.getElementById('register_value').value =
+             arrayToBase64(publicKey.challenge) + '\n' +
+              // arrayToBase64(CBOR.encode(new Uint8Array(jsonHash))) + '\n' +
+             window.location.hostname + '\n' +
+             // arrayToBase64(CBOR.encode(new Uint8Array(loginInfo.response.authenticatorData))) + '\n' +
+             arrayToBase64(CBOR.encode(combineDataU)) + '\n' +
+             arrayToBase64(loginInfo.response.signature);
+    })
+      .catch((err) => {
+        console.error(err);
+      });
+
+  }
+</script>
+</html>
